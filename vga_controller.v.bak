@@ -1,0 +1,124 @@
+// =============================================================================
+// vga_controller.v
+// VGA Sync Signal Generator for 640x480 @ 60Hz
+// Requires a 25.175 MHz pixel clock (derived from 50 MHz using PLL or divider)
+//
+// ECE 2220 - Digital Logic Systems, University of Manitoba
+// DE10-Standard Board
+//
+// Horizontal timing (pixel clocks):
+//   Visible:      640
+//   Front porch:  16
+//   Sync pulse:   96
+//   Back porch:   48
+//   Total:        800
+//
+// Vertical timing (lines):
+//   Visible:      480
+//   Front porch:  10
+//   Sync pulse:   2
+//   Back porch:   33
+//   Total:        525
+// =============================================================================
+
+module vga_controller (
+    input  wire        clk_25,      // 25 MHz pixel clock
+    input  wire        reset_n,     // active-low reset (KEY[0])
+    output reg         h_sync,      // horizontal sync
+    output reg         v_sync,      // vertical sync
+    output reg         blank_n,     // blanking signal (active low)
+    output reg         sync_n,      // composite sync (tie low per DE10 spec)
+    output reg  [9:0]  pixel_x,     // current pixel x-coordinate (0-639)
+    output reg  [9:0]  pixel_y      // current pixel y-coordinate (0-479)
+);
+
+    // -------------------------------------------------------------------------
+    // Horizontal timing parameters
+    // -------------------------------------------------------------------------
+    parameter H_VISIBLE    = 640;
+    parameter H_FRONT      = 16;
+    parameter H_SYNC_W     = 96;
+    parameter H_BACK       = 48;
+    parameter H_TOTAL      = 800;   // H_VISIBLE + H_FRONT + H_SYNC_W + H_BACK
+
+    // -------------------------------------------------------------------------
+    // Vertical timing parameters
+    // -------------------------------------------------------------------------
+    parameter V_VISIBLE    = 480;
+    parameter V_FRONT      = 10;
+    parameter V_SYNC_W     = 2;
+    parameter V_BACK       = 33;
+    parameter V_TOTAL      = 525;   // V_VISIBLE + V_FRONT + V_SYNC_W + V_BACK
+
+    // -------------------------------------------------------------------------
+    // Internal counters
+    // -------------------------------------------------------------------------
+    reg [9:0] h_count;   // horizontal pixel counter (0 to H_TOTAL-1)
+    reg [9:0] v_count;   // vertical line counter   (0 to V_TOTAL-1)
+
+    // -------------------------------------------------------------------------
+    // Horizontal counter
+    // -------------------------------------------------------------------------
+    always @(posedge clk_25 or negedge reset_n) begin
+        if (!reset_n)
+            h_count <= 10'd0;
+        else if (h_count == H_TOTAL - 1)
+            h_count <= 10'd0;
+        else
+            h_count <= h_count + 10'd1;
+    end
+
+    // -------------------------------------------------------------------------
+    // Vertical counter — increments each time h_count wraps
+    // -------------------------------------------------------------------------
+    always @(posedge clk_25 or negedge reset_n) begin
+        if (!reset_n)
+            v_count <= 10'd0;
+        else if (h_count == H_TOTAL - 1) begin
+            if (v_count == V_TOTAL - 1)
+                v_count <= 10'd0;
+            else
+                v_count <= v_count + 10'd1;
+        end
+    end
+
+    // -------------------------------------------------------------------------
+    // Sync pulse generation (active low as per VGA standard)
+    // -------------------------------------------------------------------------
+    always @(posedge clk_25 or negedge reset_n) begin
+        if (!reset_n) begin
+            h_sync  <= 1'b1;
+            v_sync  <= 1'b1;
+            blank_n <= 1'b1;
+            sync_n  <= 1'b0;
+        end else begin
+            // H_SYNC: low during sync pulse region
+            h_sync <= ~((h_count >= (H_VISIBLE + H_FRONT)) &&
+                        (h_count <  (H_VISIBLE + H_FRONT + H_SYNC_W)));
+
+            // V_SYNC: low during sync pulse region
+            v_sync <= ~((v_count >= (V_VISIBLE + V_FRONT)) &&
+                        (v_count <  (V_VISIBLE + V_FRONT + V_SYNC_W)));
+
+            // BLANK_N: low whenever outside visible area
+            blank_n <= (h_count < H_VISIBLE) && (v_count < V_VISIBLE);
+
+            // SYNC_N: always low (not used in this design)
+            sync_n <= 1'b0;
+        end
+    end
+
+    // -------------------------------------------------------------------------
+    // Pixel coordinates (only valid when blank_n is high)
+    // -------------------------------------------------------------------------
+    always @(posedge clk_25 or negedge reset_n) begin
+        if (!reset_n) begin
+            pixel_x <= 10'd0;
+            pixel_y <= 10'd0;
+        end else begin
+            pixel_x <= (h_count < H_VISIBLE) ? h_count : 10'd0;
+            pixel_y <= (v_count < V_VISIBLE) ? v_count : 10'd0;
+        end
+    end
+
+endmodule

@@ -1,0 +1,60 @@
+// =============================================================================
+// clk_divider.v
+// Clock Divider: 50 MHz -> 25 MHz pixel clock
+//
+// Simple toggle flip-flop divides input clock by 2.
+// This is a combinational/sequential building block covered in ECE 2220.
+// =============================================================================
+
+module clk_divider (
+    input  wire clk_50,    // 50 MHz system clock (CLOCK_50, PIN_AF14)
+    input  wire reset_n,   // active-low async reset
+    output reg  clk_25     // 25 MHz output clock
+);
+
+    always @(posedge clk_50 or negedge reset_n) begin
+        if (!reset_n)
+            clk_25 <= 1'b0;
+        else
+            clk_25 <= ~clk_25;   // toggle every rising edge = divide by 2
+    end
+
+endmodule
+
+
+// =============================================================================
+// game_clk_divider.v
+// Slow game tick generator from 25 MHz
+//
+// Snake movement speed = 25,000,000 / DIVISOR ticks per second
+//   DIVISOR = 12,500,000 -> 2 ticks/sec  (slow, good for debug)
+//   DIVISOR = 6,250,000  -> 4 ticks/sec  (easy)
+//   DIVISOR = 3,125,000  -> 8 ticks/sec  (normal)
+//
+// This module is a synchronous counter — a core ECE 2220 sequential topic.
+// =============================================================================
+
+module game_clk_divider #(
+    parameter DIVISOR = 25'd6_250_000   // default: 4 moves/sec
+)(
+    input  wire clk_25,
+    input  wire reset_n,
+    output reg  game_tick   // single-cycle pulse at game speed
+);
+
+    reg [24:0] counter;
+
+    always @(posedge clk_25 or negedge reset_n) begin
+        if (!reset_n) begin
+            counter   <= 25'd0;
+            game_tick <= 1'b0;
+        end else if (counter == DIVISOR - 1) begin
+            counter   <= 25'd0;
+            game_tick <= 1'b1;      // one-cycle pulse
+        end else begin
+            counter   <= counter + 25'd1;
+            game_tick <= 1'b0;
+        end
+    end
+
+endmodule

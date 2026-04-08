@@ -1,0 +1,175 @@
+// =============================================================================
+// snake_top.v
+// Top-Level Module — DE10-Standard Snake Game
+//
+// ECE 2220 - Digital Logic Systems, University of Manitoba
+//
+// Port names match DE10-Standard pin assignment sheet exactly.
+// Connect sub-modules:
+//   1. clk_divider      -> 50 MHz to 25 MHz
+//   2. game_clk_divider -> 25 MHz to ~4 Hz game tick
+//   3. snake_fsm        -> game logic, VGA pixel rendering
+//   4. vga_controller   -> VGA sync signal generation
+//   5. score_display    -> score BCD & 7-segment drive
+//   6. hex_blank        -> blank unused HEX displays
+//
+// Board resources used:
+//   CLOCK_50  PIN_AF14  50 MHz system clock
+//   KEY[3:0]            Push buttons (active low, direction input)
+//   VGA_R[7:0]          VGA red channel
+//   VGA_G[7:0]          VGA green channel
+//   VGA_B[7:0]          VGA blue channel
+//   VGA_HS              Horizontal sync
+//   VGA_VS              Vertical sync
+//   VGA_CLK             VGA pixel clock (25 MHz)
+//   VGA_BLANK_N         Blanking signal
+//   VGA_SYNC_N          Composite sync (tied low)
+//   HEX0[6:0]           Score units digit
+//   HEX1[6:0]           Score tens digit
+//   HEX2–HEX5          Blanked
+// =============================================================================
+
+module snake_top (
+    // -------------------------------------------------------------------------
+    // Clock
+    // -------------------------------------------------------------------------
+    input  wire        CLOCK_50,
+
+    // -------------------------------------------------------------------------
+    // Push Buttons (active low)
+    //   KEY[0] = RIGHT / Start / Restart
+    //   KEY[1] = LEFT
+    //   KEY[2] = UP
+    //   KEY[3] = DOWN
+    // -------------------------------------------------------------------------
+    input  wire [3:0]  KEY,
+
+    // -------------------------------------------------------------------------
+    // VGA outputs
+    // -------------------------------------------------------------------------
+    output wire [7:0]  VGA_R,
+    output wire [7:0]  VGA_G,
+    output wire [7:0]  VGA_B,
+    output wire        VGA_HS,
+    output wire        VGA_VS,
+    output wire        VGA_CLK,
+    output wire        VGA_BLANK_N,
+    output wire        VGA_SYNC_N,
+
+    // -------------------------------------------------------------------------
+    // 7-Segment Displays (active low)
+    // -------------------------------------------------------------------------
+    output wire [6:0]  HEX0,   // score units
+    output wire [6:0]  HEX1,   // score tens
+    output wire [6:0]  HEX2,   // blanked
+    output wire [6:0]  HEX3,   // blanked
+    output wire [6:0]  HEX4,   // blanked
+    output wire [6:0]  HEX5    // blanked
+);
+
+    // =========================================================================
+    // Internal wires
+    // =========================================================================
+    wire        clk_25;
+    wire        game_tick;
+    wire [9:0]  pixel_x;
+    wire [9:0]  pixel_y;
+    wire        blank_n_int;
+    wire [7:0]  vga_r_int, vga_g_int, vga_b_int;
+    wire [6:0]  score_wire;
+
+    // =========================================================================
+    // Reset: use KEY[0] held for reset, or tie to always-released for simplicity
+    // Here we use a power-on reset counter for a clean startup
+    // =========================================================================
+    reg [19:0] reset_cnt;
+    reg        reset_n;
+
+    always @(posedge CLOCK_50) begin
+        if (reset_cnt != 20'hFFFFF) begin
+            reset_cnt <= reset_cnt + 1;
+            reset_n   <= 1'b0;    // hold reset low for ~21ms after power-on
+        end else begin
+            reset_n   <= 1'b1;
+        end
+    end
+
+    // =========================================================================
+    // Clock divider: 50 MHz -> 25 MHz
+    // =========================================================================
+    clk_divider u_clk_div (
+        .clk_50  (CLOCK_50),
+        .reset_n (reset_n),
+        .clk_25  (clk_25)
+    );
+
+    // =========================================================================
+    // Game tick generator: 25 MHz -> ~4 Hz (adjust DIVISOR for speed)
+    // DIVISOR = 6,250,000 -> 4 ticks/sec
+    // =========================================================================
+    game_clk_divider #(.DIVISOR(25'd6_250_000)) u_game_clk (
+        .clk_25    (clk_25),
+        .reset_n   (reset_n),
+        .game_tick (game_tick)
+    );
+
+    // =========================================================================
+    // VGA controller
+    // =========================================================================
+    vga_controller u_vga_ctrl (
+        .clk_25    (clk_25),
+        .reset_n   (reset_n),
+        .h_sync    (VGA_HS),
+        .v_sync    (VGA_VS),
+        .blank_n   (blank_n_int),
+        .sync_n    (VGA_SYNC_N),
+        .pixel_x   (pixel_x),
+        .pixel_y   (pixel_y)
+    );
+
+    // VGA_CLK is the 25 MHz pixel clock itself
+    assign VGA_CLK     = clk_25;
+    assign VGA_BLANK_N = blank_n_int;
+
+    // =========================================================================
+    // Snake FSM + pixel renderer
+    // KEY inputs are active low, pass directly (FSM handles edge detection)
+    // =========================================================================
+    snake_fsm u_snake (
+        .clk_25    (clk_25),
+        .reset_n   (reset_n),
+        .game_tick (game_tick),
+        .key_right (KEY[0]),
+        .key_left  (KEY[1]),
+        .key_up    (KEY[2]),
+        .key_down  (KEY[3]),
+        .pixel_x   (pixel_x),
+        .pixel_y   (pixel_y),
+        .blank_n   (blank_n_int),
+        .vga_r     (vga_r_int),
+        .vga_g     (vga_g_int),
+        .vga_b     (vga_b_int),
+        .score     (score_wire)
+    );
+
+    // Gate RGB outputs with blank signal
+    assign VGA_R = blank_n_int ? vga_r_int : 8'h00;
+    assign VGA_G = blank_n_int ? vga_g_int : 8'h00;
+    assign VGA_B = blank_n_int ? vga_b_int : 8'h00;
+
+    // =========================================================================
+    // Score display
+    // =========================================================================
+    score_display u_score (
+        .score     (score_wire),
+        .hex_tens  (HEX1),
+        .hex_units (HEX0)
+    );
+
+    // Blank unused HEX displays
+    hex_blank u_hex2 (.hex_out(HEX2));
+    hex_blank u_hex3 (.hex_out(HEX3));
+    hex_blank u_hex4 (.hex_out(HEX4));
+    hex_blank u_hex5 (.hex_out(HEX5));
+
+endmodule

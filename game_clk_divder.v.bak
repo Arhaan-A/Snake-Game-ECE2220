@@ -1,0 +1,29 @@
+// =============================================================================
+// game_clk_divider.v
+// Slow game tick generator from 25 MHz
+// =============================================================================
+
+module game_clk_divider #(
+    parameter DIVISOR = 25'd6_250_000
+)(
+    input  wire clk_25,
+    input  wire reset_n,
+    output reg  game_tick
+);
+
+    reg [24:0] counter;
+
+    always @(posedge clk_25 or negedge reset_n) begin
+        if (!reset_n) begin
+            counter   <= 25'd0;
+            game_tick <= 1'b0;
+        end else if (counter == DIVISOR - 1) begin
+            counter   <= 25'd0;
+            game_tick <= 1'b1;
+        end else begin
+            counter   <= counter + 25'd1;
+            game_tick <= 1'b0;
+        end
+    end
+
+endmodule
